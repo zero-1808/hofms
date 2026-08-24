@@ -13,6 +13,7 @@ import {
 import fs from "fs/promises"
 import path from "path"
 
+// Ensures the backing shared folder exists before reading from it.
 async function ensureSharedFolder() {
   if (isAllDrivesMode()) return
   const config = getServerConfig()
@@ -23,6 +24,7 @@ async function ensureSharedFolder() {
   }
 }
 
+// Lists the current directory or the available drives in all-drives mode.
 export async function GET(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))
@@ -38,6 +40,9 @@ export async function GET(request: NextRequest) {
 
   trackDevice(ip, userAgent)
   const config = getServerConfig()
+  if (!config.serverRunning) {
+    return NextResponse.json({ error: "Server is stopped. Host must start it first." }, { status: 503 })
+  }
   await ensureSharedFolder()
 
   const allDrivesMode = isAllDrivesMode()
@@ -103,10 +108,12 @@ export async function GET(request: NextRequest) {
   }
 }
 
+// Recognizes a Windows drive root so navigation can treat it like a folder boundary.
 function isDriveRoot(targetPath: string): boolean {
   return /^[A-Za-z]:\\?$/.test(targetPath)
 }
 
+// Returns only drives that actually exist on the host machine.
 async function listWindowsDrives(): Promise<string[]> {
   const drives: string[] = []
   for (let i = 65; i <= 90; i += 1) {
@@ -121,6 +128,7 @@ async function listWindowsDrives(): Promise<string[]> {
   return drives
 }
 
+// Maps file extensions to the simple content type labels used by the UI.
 function getFileType(filename: string): string {
   const ext = path.extname(filename).toLowerCase()
   const types: Record<string, string> = {

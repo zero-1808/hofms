@@ -16,6 +16,9 @@ export async function GET(request: NextRequest) {
   }
 
   const config = getServerConfig()
+  if (!config.serverRunning) {
+    return NextResponse.json({ error: "Server is stopped. Host must start it first." }, { status: 503 })
+  }
   const filePath = request.nextUrl.searchParams.get("path")
   const disposition = request.nextUrl.searchParams.get("disposition") === "inline" ? "inline" : "attachment"
 

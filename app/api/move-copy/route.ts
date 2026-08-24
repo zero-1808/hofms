@@ -6,6 +6,7 @@ import path from "path"
 type ConflictStrategy = "error" | "overwrite" | "keep-both"
 type Operation = "move" | "copy"
 
+// Checks whether a file path already exists before deciding how to handle conflicts.
 async function pathExists(filePath: string): Promise<boolean> {
   try {
     await fs.access(filePath)
@@ -15,6 +16,7 @@ async function pathExists(filePath: string): Promise<boolean> {
   }
 }
 
+// Builds a non-colliding destination path by appending an incrementing suffix.
 async function uniquePath(filePath: string): Promise<string> {
   const dir = path.dirname(filePath)
   const ext = path.extname(filePath)
@@ -28,6 +30,7 @@ async function uniquePath(filePath: string): Promise<string> {
   return candidate
 }
 
+// Moves or copies multiple items into a destination folder in a single request.
 export async function POST(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))
@@ -41,6 +44,9 @@ export async function POST(request: NextRequest) {
   }
 
   const config = getServerConfig()
+  if (!config.serverRunning) {
+    return NextResponse.json({ error: "Server is stopped. Host must start it first." }, { status: 503 })
+  }
   if (config.permission === "read-only") {
     return NextResponse.json({ error: "Write access denied" }, { status: 403 })
   }

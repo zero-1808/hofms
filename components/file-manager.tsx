@@ -59,6 +59,7 @@ type ConflictStrategy = "error" | "overwrite" | "keep-both"
 type MoveCopyOperation = "move" | "copy"
 type PreviewKind = "text" | "image" | "video" | "audio" | "pdf" | "other"
 
+// Chooses a file icon that matches the detected content type.
 function getFileIcon(type: string, isDirectory: boolean) {
   if (isDirectory) return <Folder className="h-5 w-5 text-primary" />
   switch (type) {
@@ -83,6 +84,7 @@ function getFileIcon(type: string, isDirectory: boolean) {
   }
 }
 
+// Formats byte counts into a human-readable size label.
 function formatFileSize(bytes: number): string {
   if (bytes === 0) return "--"
   const units = ["B", "KB", "MB", "GB"]
@@ -90,11 +92,13 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0)} ${units[i]}`
 }
 
+// Identifies plain-text files so the editor and preview logic can treat them safely.
 function isTextFile(name: string): boolean {
   const textExts = [".txt", ".md", ".csv", ".json", ".html", ".css", ".js", ".ts", ".xml", ".yaml", ".yml", ".log", ".env", ".sh", ".py"]
   return textExts.some((ext) => name.toLowerCase().endsWith(ext))
 }
 
+// Full file-management workspace for browsing, editing, uploading, renaming, and deleting files.
 export function FileManager() {
   const { token, permission } = useAuth()
   const [currentPath, setCurrentPath] = useState<string | null>(null)
@@ -144,8 +148,15 @@ export function FileManager() {
   }, [token])
 
   const apiPath = currentPath ? `/api/files?path=${encodeURIComponent(currentPath)}` : "/api/files"
-  const { data, mutate, isLoading, error } = useSWR<FilesResponse>(token ? apiPath : null, fetcher)
+  const { data, mutate, isLoading, error } = useSWR<FilesResponse>(token ? apiPath : null, fetcher, {
+    onErrorRetry: (err, _key, _config, revalidate, opts) => {
+      if (err?.message?.includes("Server is stopped")) return
+      if (opts.retryCount >= 3) return
+      setTimeout(() => revalidate({ retryCount: opts.retryCount }), 3000)
+    },
+  })
 
+  const isServerStopped = error?.message?.includes("Server is stopped") || error?.message?.includes("503")
   const isWriteAllowed = permission === "full-access"
   const files = data?.files || []
   const filtered = files.filter((f) => {
@@ -165,6 +176,8 @@ export function FileManager() {
   })
 
   const allVisibleSelected = sorted.length > 0 && sorted.every((f) => selectedPaths.includes(f.path))
+
+  // Keeps the active sort column and direction in sync with the table headers.
   function toggleSort(field: "name" | "size" | "modified") {
     if (sortField === field) setSortAsc(!sortAsc)
     else {
@@ -173,6 +186,7 @@ export function FileManager() {
     }
   }
 
+  // Moves into a directory and resets search and selection state.
   function navigateTo(nextPath: string) {
     setCurrentPath(nextPath)
     setSearchQuery("")
@@ -180,23 +194,28 @@ export function FileManager() {
     setSelectedPaths([])
   }
 
+  // Goes up one directory level when a parent path exists.
   function navigateUp() {
     if (data?.parentPath) navigateTo(data.parentPath)
   }
 
+  // Jumps back to the current root folder for the browsing session.
   function navigateToRoot() {
     if (data?.rootPath) navigateTo(data.rootPath)
   }
 
+  // Toggles a single file or folder selection.
   function toggleSelect(filePath: string) {
     setSelectedPaths((prev) => (prev.includes(filePath) ? prev.filter((p) => p !== filePath) : [...prev, filePath]))
   }
 
+  // Selects or clears every item currently visible in the table.
   function toggleSelectAllVisible() {
     if (allVisibleSelected) setSelectedPaths((prev) => prev.filter((p) => !sorted.some((f) => f.path === p)))
     else setSelectedPaths((prev) => [...new Set([...prev, ...sorted.map((f) => f.path)])])
   }
 
+  // Builds the breadcrumb trail that mirrors the current folder path.
   function getBreadcrumbs(): { name: string; path: string }[] {
     if (!data || typeof data.rootPath !== "string" || typeof data.currentPath !== "string") return []
     const root = data.rootPath
@@ -227,10 +246,12 @@ export function FileManager() {
     return crumbs
   }
 
+  // Chooses the path separator that matches the current target path.
   function pathSeparator(targetPath: string): string {
     return targetPath.includes("\\") ? "\\" : "/"
   }
 
+  // Uploads one file or an entire folder tree while respecting conflict strategy.
   async function handleUpload(fileList: FileList, folderMode = false) {
     if (!isWriteAllowed) {
       toast.error("Write access denied. Server is in read-only mode.")
@@ -268,6 +289,7 @@ export function FileManager() {
     }
   }
 
+  // Creates a new folder in the current directory.
   async function handleCreateFolder() {
     if (!newFolderName.trim()) return
     try {
@@ -290,6 +312,7 @@ export function FileManager() {
     }
   }
 
+  // Creates a new text file with optional starter content.
   async function handleCreateFile() {
     if (!newFileName.trim()) return
     try {
@@ -313,6 +336,7 @@ export function FileManager() {
     }
   }
 
+  // Fetches a file for editing and opens the editor dialog.
   async function openEditFile(filePath: string, name: string) {
     try {
       const res = await fetch(`/api/edit-file?path=${encodeURIComponent(filePath)}`, { headers: { Authorization: `Bearer ${token}` } })
@@ -330,6 +354,7 @@ export function FileManager() {
     }
   }
 
+  // Saves the current editor contents back to the server.
   async function handleSaveEdit() {
     try {
       const res = await fetch("/api/edit-file", {
@@ -395,6 +420,7 @@ export function FileManager() {
     }
   }
 
+  // Closes the preview and releases any object URL that was created for it.
   function closePreview(open: boolean) {
     setPreviewOpen(open)
     if (!open && previewBlobUrl) {
@@ -404,6 +430,8 @@ export function FileManager() {
       setPreviewKind("other")
     }
   }
+
+  // Downloads a file directly to the user's device.
   async function handleDownload(filePath: string) {
     try {
       const res = await fetch(`/api/download?path=${encodeURIComponent(filePath)}`, { headers: { Authorization: `Bearer ${token}` } })
@@ -419,6 +447,7 @@ export function FileManager() {
     }
   }
 
+  // Renames the selected file or folder using the server-side conflict strategy.
   async function handleRename() {
     if (!renameValue.trim()) return
     try {
@@ -440,6 +469,7 @@ export function FileManager() {
     }
   }
 
+  // Deletes the currently selected file or folder.
   async function handleDelete() {
     try {
       const res = await fetch("/api/delete-file", {
@@ -460,6 +490,7 @@ export function FileManager() {
     }
   }
 
+  // Deletes every selected item and then refreshes the listing.
   async function handleBulkDelete() {
     if (selectedPaths.length === 0) return
     let success = 0
@@ -480,6 +511,7 @@ export function FileManager() {
     toast.success(`Deleted ${success}/${total} selected item(s)`)
   }
 
+  // Moves or copies the selected items to another folder in one server round-trip.
   async function handleBulkMoveCopy() {
     if (selectedPaths.length === 0 || !moveCopyDestination.trim()) return
     try {
@@ -613,7 +645,12 @@ export function FileManager() {
         </div>
       )}
 
-      {error && (
+      {isServerStopped && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-400">
+          Server is not running. Go to the Dashboard tab and start the server.
+        </div>
+      )}
+      {error && !isServerStopped && (
         <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-foreground">
           {(error as Error).message || "Failed to load files"}
         </div>
@@ -675,7 +712,7 @@ export function FileManager() {
                 <TableCell colSpan={5} className="text-muted-foreground">..</TableCell>
               </TableRow>
             )}
-            {isLoading ? (
+            {isLoading && !isServerStopped ? (
               <TableRow>
                 <TableCell colSpan={7} className="py-12 text-center text-muted-foreground">
                   <div className="flex items-center justify-center gap-2">
@@ -684,7 +721,7 @@ export function FileManager() {
                   </div>
                 </TableCell>
               </TableRow>
-            ) : sorted.length === 0 ? (
+            ) : sorted.length === 0 && !isServerStopped ? (
               <TableRow>
                 <TableCell colSpan={7} className="py-12 text-center text-muted-foreground">
                   {searchQuery || typeFilter !== "all" ? "No files match your filter" : "This folder is empty"}

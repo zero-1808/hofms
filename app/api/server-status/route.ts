@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server"
-import { validateSession, getServerConfig, getConnectedDevices, isIpBlocked, getClientIp } from "@/lib/server-store"
+import {
+  validateSession,
+  getServerConfig,
+  getConnectedDevices,
+  isIpBlocked,
+  getClientIp,
+  getPreferredHostIp,
+} from "@/lib/server-store"
 
+// Exposes the current server state and reachable host address to the dashboard.
 export async function GET(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))
@@ -19,6 +27,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     serverRunning: config.serverRunning,
     port: config.port,
+    hostIp: getPreferredHostIp(),
     sharedFolder: config.sharedFolder,
     permission: config.permission,
     blockedIps: config.blockedIps,

@@ -1,16 +1,14 @@
 import type { Metadata, Viewport } from 'next'
-import { Geist, Geist_Mono } from 'next/font/google'
-import { Analytics } from '@vercel/analytics/next'
 import { ThemeProvider } from '@/components/theme-provider'
 import { Toaster } from 'sonner'
+import { PWAInstall } from '@/components/pwa-install'
 import './globals.css'
 
-const _geist = Geist({ subsets: ["latin"] });
-const _geistMono = Geist_Mono({ subsets: ["latin"] });
-
+// Shared metadata that powers the browser tab title, icons, and PWA manifest.
 export const metadata: Metadata = {
   title: 'HOFMS - Hotspot File Management System',
   description: 'Offline hotspot-based cross-platform file sharing and management system. Browse, upload, download, edit, create, and manage files over a local network.',
+  manifest: '/manifest.json',
   icons: {
     icon: [
       {
@@ -30,6 +28,7 @@ export const metadata: Metadata = {
   },
 }
 
+// Keeps the web app sized and colored correctly on mobile and desktop browsers.
 export const viewport: Viewport = {
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#f8f8f8' },
@@ -41,6 +40,7 @@ export const viewport: Viewport = {
   userScalable: false,
 }
 
+// Root layout that wires global providers, install prompts, and the toast host.
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -50,10 +50,10 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <body className="font-sans antialiased">
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
+          <PWAInstall />
           {children}
           <Toaster richColors position="bottom-right" />
         </ThemeProvider>
-        <Analytics />
       </body>
     </html>
   )

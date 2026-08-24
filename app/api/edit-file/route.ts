@@ -3,6 +3,7 @@ import { validateSession, getServerConfig, addLog, isIpBlocked, resolveSafePath,
 import fs from "fs/promises"
 import path from "path"
 
+// Saves text edits to a file or returns the current contents for the editor UI.
 export async function PUT(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))
@@ -16,6 +17,9 @@ export async function PUT(request: NextRequest) {
   }
 
   const config = getServerConfig()
+  if (!config.serverRunning) {
+    return NextResponse.json({ error: "Server is stopped. Host must start it first." }, { status: 503 })
+  }
   if (config.permission === "read-only") {
     return NextResponse.json({ error: "Write access denied" }, { status: 403 })
   }
@@ -43,6 +47,7 @@ export async function PUT(request: NextRequest) {
   }
 }
 
+// Reads a file back as UTF-8 text for the in-browser editor.
 export async function GET(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))
@@ -56,6 +61,9 @@ export async function GET(request: NextRequest) {
   }
 
   const config = getServerConfig()
+  if (!config.serverRunning) {
+    return NextResponse.json({ error: "Server is stopped. Host must start it first." }, { status: 503 })
+  }
   const filePath = request.nextUrl.searchParams.get("path")
 
   if (!filePath) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { validateSession, blockIp, unblockIp, isIpBlocked, getClientIp } from "@/lib/server-store"
 
+// Adds or removes an IP from the server block list.
 export async function POST(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))

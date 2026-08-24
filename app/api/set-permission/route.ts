@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { validateSession, updateConfig, getServerConfig, isIpBlocked, getClientIp } from "@/lib/server-store"
 
+// Updates the shared permission mode used by connected clients.
 export async function POST(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))
@@ -28,6 +29,7 @@ export async function POST(request: NextRequest) {
   }
 }
 
+// Returns the current permission mode for the dashboard UI.
 export async function GET(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))

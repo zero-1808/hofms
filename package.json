@@ -4,9 +4,10 @@
   "private": true,
   "packageManager": "pnpm@10.8.1",
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 0.0.0.0 -p 3000",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -H 0.0.0.0 -p 3000",
+    "export:web": "node ./tools/export-web.js",
     "lint": "eslint ."
   },
   "dependencies": {

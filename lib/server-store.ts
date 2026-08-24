@@ -1,5 +1,7 @@
+import { execSync } from "child_process"
 import fs from "fs"
 import path from "path"
+import os from "os"
 
 export interface LogEntry {
   id: string
@@ -60,7 +62,9 @@ const LOGIN_WINDOW_MS = 5 * 60 * 1000
 const LOGIN_BLOCK_MS = 15 * 60 * 1000
 const LOGIN_MAX_ATTEMPTS = 10
 export const DRIVES_ROOT = "__ALL_DRIVES__"
+export const PUBLIC_TOKEN = "public"
 
+// Reads an integer environment variable and falls back when it is missing or invalid.
 function parseIntEnv(name: string, fallback: number): number {
   const raw = process.env[name]
   if (!raw) return fallback
@@ -84,7 +88,7 @@ function ensureInitialized() {
     port: envPort,
     sharedFolder: envSharedFolder ?? path.join(process.cwd(), "hofms-shared"),
     permission: "full-access",
-    serverRunning: true,
+    serverRunning: false,
     blockedIps: [],
     sessionTimeout: envSessionTimeout,
   }
@@ -116,6 +120,7 @@ function ensureInitialized() {
   globalStore.__hofms_config = config
 }
 
+// Persists the current config and a bounded log history to disk.
 function savePersistentState() {
   ensureInitialized()
   try {
@@ -139,18 +144,21 @@ function savePersistentState() {
   }
 }
 
+// Returns the shared activity log list, initializing it on first access.
 function getLogs(): LogEntry[] {
   ensureInitialized()
   if (!globalStore.__hofms_logs) globalStore.__hofms_logs = []
   return globalStore.__hofms_logs
 }
 
+// Returns the current in-memory map of connected devices keyed by IP.
 function getDevices(): Map<string, ConnectedDevice> {
   ensureInitialized()
   if (!globalStore.__hofms_devices) globalStore.__hofms_devices = new Map()
   return globalStore.__hofms_devices
 }
 
+// Returns the active server configuration snapshot.
 function getConfig(): ServerConfig {
   ensureInitialized()
   if (!globalStore.__hofms_config) {
@@ -159,7 +167,7 @@ function getConfig(): ServerConfig {
       port: 3000,
       sharedFolder: path.join(process.cwd(), "hofms-shared"),
       permission: "full-access",
-      serverRunning: true,
+      serverRunning: false,
       blockedIps: [],
       sessionTimeout: 60,
     }
@@ -167,18 +175,21 @@ function getConfig(): ServerConfig {
   return globalStore.__hofms_config
 }
 
+// Returns the active session map used to authorize API requests.
 function getSessions(): Map<string, Session> {
   ensureInitialized()
   if (!globalStore.__hofms_sessions) globalStore.__hofms_sessions = new Map()
   return globalStore.__hofms_sessions
 }
 
+// Returns the rolling login-attempt tracker used for rate limiting.
 function getLoginAttempts(): Map<string, LoginAttempt> {
   ensureInitialized()
   if (!globalStore.__hofms_loginAttempts) globalStore.__hofms_loginAttempts = new Map()
   return globalStore.__hofms_loginAttempts
 }
 
+// Adds a new activity entry and keeps the log bounded so persistence stays small.
 export function addLog(entry: Omit<LogEntry, "id" | "timestamp">): LogEntry {
   const logs = getLogs()
   const newEntry: LogEntry = {
@@ -192,15 +203,18 @@ export function addLog(entry: Omit<LogEntry, "id" | "timestamp">): LogEntry {
   return newEntry
 }
 
+// Returns the current activity history in most-recent-first order.
 export function getAllLogs(): LogEntry[] {
   return getLogs()
 }
 
+// Clears the stored activity history and saves the empty state.
 export function clearLogs(): void {
   globalStore.__hofms_logs = []
   savePersistentState()
 }
 
+// Records or refreshes a device entry so the dashboard can show active clients.
 export function trackDevice(ip: string, userAgent: string): void {
   const devices = getDevices()
   const existing = devices.get(ip)
@@ -217,6 +231,7 @@ export function trackDevice(ip: string, userAgent: string): void {
   }
 }
 
+// Drops stale devices so the dashboard only shows recent activity.
 export function getConnectedDevices(): ConnectedDevice[] {
   const devices = getDevices()
   const fiveMinutesAgo = Date.now() - 5 * 60 * 1000
@@ -226,14 +241,17 @@ export function getConnectedDevices(): ConnectedDevice[] {
   return Array.from(devices.values())
 }
 
+// Removes a client from the connected-device list.
 export function removeDevice(ip: string): void {
   getDevices().delete(ip)
 }
 
+// Exposes the live server config to API routes and UI queries.
 export function getServerConfig(): ServerConfig {
   return getConfig()
 }
 
+// Applies a partial config update while keeping password changes controlled elsewhere.
 export function updateConfig(updates: Partial<ServerConfig>): ServerConfig {
   const config = getConfig()
   const sanitizedUpdates = { ...updates }
@@ -243,16 +261,30 @@ export function updateConfig(updates: Partial<ServerConfig>): ServerConfig {
   return config
 }
 
+// Toggles the running flag and clears connected clients when the host stops.
+export function setServerRunning(serverRunning: boolean): ServerConfig {
+  const config = getConfig()
+  config.serverRunning = serverRunning
+  if (!serverRunning) {
+    getDevices().clear()
+  }
+  savePersistentState()
+  return config
+}
+
+// Replaces the configured host password and persists the change.
 export function setServerPassword(password: string): void {
   const config = getConfig()
   config.password = password
   savePersistentState()
 }
 
+// Checks whether a client IP is currently blocked from accessing the server.
 export function isIpBlocked(ip: string): boolean {
   return getConfig().blockedIps.includes(ip)
 }
 
+// Adds an IP to the blocked list, removes its device record, and invalidates sessions.
 export function blockIp(ip: string): void {
   const config = getConfig()
   if (!config.blockedIps.includes(ip)) config.blockedIps.push(ip)
@@ -264,12 +296,14 @@ export function blockIp(ip: string): void {
   savePersistentState()
 }
 
+// Removes an IP from the blocked list.
 export function unblockIp(ip: string): void {
   const config = getConfig()
   config.blockedIps = config.blockedIps.filter((blocked) => blocked !== ip)
   savePersistentState()
 }
 
+// Creates a new session token for a client IP.
 export function createSession(ip: string): string {
   const sessions = getSessions()
   const token = crypto.randomUUID()
@@ -282,7 +316,17 @@ export function createSession(ip: string): string {
   return token
 }
 
+// Validates a session token and refreshes its activity timestamp when it is still valid.
 export function validateSession(token: string): Session | null {
+  if (token === PUBLIC_TOKEN) {
+    return {
+      token: PUBLIC_TOKEN,
+      ip: "public",
+      createdAt: Date.now(),
+      lastActivity: Date.now(),
+    }
+  }
+
   const sessions = getSessions()
   const session = sessions.get(token)
   if (!session) return null
@@ -298,10 +342,107 @@ export function validateSession(token: string): Session | null {
   return session
 }
 
+// Chooses the most useful LAN IP so the host can show a reachable URL to clients.
+export function getPreferredHostIp(): string {
+  const isUsableIp = (ip: string): boolean => {
+    if (!ip) return false
+    if (ip.startsWith("127.")) return false
+    if (ip.startsWith("169.254.")) return false
+    if (ip.startsWith("192.168.56.")) return false
+    return true
+  }
+
+  const scoreInterface = (name: string): number => {
+    const normalized = name.toLowerCase()
+    if (normalized.includes("wi-fi") || normalized.includes("wifi") || normalized.includes("wireless") || normalized.includes("wlan")) return 100
+    if (normalized.includes("ethernet")) return 60
+    if (normalized.includes("vbox") || normalized.includes("virtualbox")) return -100
+    if (normalized.includes("vmware") || normalized.includes("hyper-v") || normalized.includes("vethernet")) return -90
+    if (normalized.includes("loopback") || normalized.includes("docker") || normalized.includes("wsl") || normalized.includes("tunnel") || normalized.includes("tap")) return -80
+    return 0
+  }
+
+  const isPreferredSubnet = (ip: string): boolean =>
+    ip.startsWith("10.") || ip.startsWith("192.168.") || ip.startsWith("172.")
+
+  // Windows-first strategy: choose the adapter that is UP and has a default gateway.
+  if (process.platform === "win32") {
+    try {
+      const ps = `
+$items = Get-NetIPConfiguration |
+  Where-Object { $_.IPv4Address -ne $null -and $_.IPv4DefaultGateway -ne $null -and $_.NetAdapter.Status -eq 'Up' } |
+  Select-Object InterfaceAlias, @{Name='IP';Expression={$_.IPv4Address.IPAddress}}, @{Name='GW';Expression={$_.IPv4DefaultGateway.NextHop}}
+$items | ConvertTo-Json -Compress
+      `.trim()
+
+      const raw = execSync(`powershell -NoProfile -ExecutionPolicy Bypass -Command "${ps.replace(/"/g, '\\"')}"`, {
+        stdio: ["ignore", "pipe", "ignore"],
+        encoding: "utf-8",
+      }).trim()
+
+      if (raw) {
+        const parsed = JSON.parse(raw) as
+          | { InterfaceAlias: string; IP: string; GW: string }
+          | Array<{ InterfaceAlias?: string; IP?: string; GW?: string }>
+
+        const rows = (Array.isArray(parsed) ? parsed : [parsed])
+          .filter((row) => isUsableIp((row.IP || "").trim()))
+          .sort((a, b) => scoreInterface(b.InterfaceAlias || "") - scoreInterface(a.InterfaceAlias || ""))
+
+        for (const row of rows) {
+          const ip = (row.IP || "").trim()
+          if (isUsableIp(ip)) return ip
+        }
+      }
+    } catch {
+      // Fall back below.
+    }
+  }
+
+  try {
+    const nets = os.networkInterfaces()
+
+    const interfaces = Object.entries(nets)
+      .map(([ifaceName, iface]) => ({ ifaceName, iface }))
+      .sort((a, b) => scoreInterface(b.ifaceName) - scoreInterface(a.ifaceName))
+
+    for (const { ifaceName, iface } of interfaces) {
+      if (scoreInterface(ifaceName) < 0) continue
+      for (const addr of iface || []) {
+        const isIPv4 = addr.family === "IPv4" || (addr.family as any) === 4
+        if (!isIPv4 || addr.internal) continue
+        if (!isUsableIp(addr.address)) continue
+        if (isPreferredSubnet(addr.address)) return addr.address
+      }
+    }
+
+    for (const { ifaceName, iface } of interfaces) {
+      if (scoreInterface(ifaceName) < 0) continue
+      for (const addr of iface || []) {
+        const isIPv4 = addr.family === "IPv4" || (addr.family as any) === 4
+        if (isIPv4 && !addr.internal && isUsableIp(addr.address)) return addr.address
+      }
+    }
+
+    for (const iface of Object.values(nets)) {
+      for (const addr of iface || []) {
+        const isIPv4 = addr.family === "IPv4" || (addr.family as any) === 4
+        if (isIPv4 && !addr.internal && isUsableIp(addr.address)) return addr.address
+      }
+    }
+  } catch {
+    // If all else fails, return loopback.
+  }
+
+  return "127.0.0.1"
+}
+
+// Removes a session token immediately.
 export function invalidateSession(token: string): void {
   getSessions().delete(token)
 }
 
+// Normalizes a requested path to a safe access target inside the shared folder.
 export function sanitizePath(requestedPath: string): string {
   const config = getConfig()
   if (isAllDrivesMode()) return resolveSafePath(requestedPath) ?? DRIVES_ROOT
@@ -312,6 +453,7 @@ export function isPathAllowed(requestedPath: string): boolean {
   return resolveSafePath(requestedPath) !== null
 }
 
+// Resolves a path while preventing traversal outside the shared folder.
 export function resolveSafePath(requestedPath: string): string | null {
   if (!requestedPath) return null
   if (isAllDrivesMode()) {
@@ -331,16 +473,19 @@ export function resolveSafePath(requestedPath: string): string | null {
   return null
 }
 
+// Enables the Windows-only "all drives" browsing mode when explicitly requested.
 export function isAllDrivesMode(): boolean {
   return process.env.HOFMS_ALLOW_ALL_DRIVES === "true" && process.platform === "win32"
 }
 
+// Extracts the best-effort client IP from forwarded headers.
 export function getClientIp(forwardedForHeader: string | null | undefined, realIpHeader?: string | null): string {
   const forwarded = (forwardedForHeader || "").split(",")[0]?.trim()
   const real = (realIpHeader || "").trim()
   return forwarded || real || "127.0.0.1"
 }
 
+// Returns the current login block status for a client IP.
 export function getLoginRateLimit(ip: string): { blocked: boolean; retryAfterSeconds: number } {
   const attempts = getLoginAttempts()
   const current = attempts.get(ip)
@@ -359,6 +504,7 @@ export function getLoginRateLimit(ip: string): { blocked: boolean; retryAfterSec
   return { blocked: false, retryAfterSeconds: 0 }
 }
 
+// Records a failed login attempt and starts a block when the threshold is hit.
 export function registerFailedLogin(ip: string): void {
   const attempts = getLoginAttempts()
   const now = Date.now()
@@ -375,6 +521,7 @@ export function registerFailedLogin(ip: string): void {
   }
 }
 
+// Clears any rate-limit history for a client after a successful login.
 export function clearLoginAttempts(ip: string): void {
   getLoginAttempts().delete(ip)
 }

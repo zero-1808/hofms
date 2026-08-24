@@ -1,12 +1,13 @@
 "use client"
 
-import { createContext, useContext, useState, useCallback, type ReactNode } from "react"
+import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from "react"
+
+const PUBLIC_TOKEN = "public"
 
 interface AuthContextType {
   token: string | null
   permission: string
   isAuthenticated: boolean
-  login: (password: string) => Promise<{ success: boolean; error?: string }>
   logout: () => void
 }
 
@@ -15,48 +16,56 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => {
     if (typeof window !== "undefined") {
-      return sessionStorage.getItem("hofms-token")
+      return sessionStorage.getItem("hofms-token") || PUBLIC_TOKEN
     }
-    return null
+    return PUBLIC_TOKEN
   })
   const [permission, setPermission] = useState<string>(() => {
     if (typeof window !== "undefined") {
-      return sessionStorage.getItem("hofms-permission") || "read-only"
+      return sessionStorage.getItem("hofms-permission") || "full-access"
     }
-    return "read-only"
+    return "full-access"
   })
 
-  const login = useCallback(async (password: string) => {
-    try {
-      const res = await fetch("/api/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      })
-
-      const data = await res.json()
-
-      if (!res.ok) {
-        return { success: false, error: data.error || "Login failed" }
-      }
-
-      setToken(data.token)
-      setPermission(data.permission)
-      sessionStorage.setItem("hofms-token", data.token)
-      sessionStorage.setItem("hofms-permission", data.permission)
-
-      return { success: true }
-    } catch {
-      return { success: false, error: "Network error. Is the server running?" }
-    }
-  }, [])
-
   const logout = useCallback(() => {
-    setToken(null)
+    setToken(PUBLIC_TOKEN)
     setPermission("read-only")
-    sessionStorage.removeItem("hofms-token")
+    sessionStorage.setItem("hofms-token", PUBLIC_TOKEN)
     sessionStorage.removeItem("hofms-permission")
   }, [])
+
+  useEffect(() => {
+    if (!token) return
+    let cancelled = false
+
+    const verifySession = async () => {
+      try {
+        const res = await fetch("/api/server-status", {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!res.ok && (res.status === 401 || res.status === 403)) {
+          if (!cancelled) logout()
+          return
+        }
+        if (!res.ok) {
+          return
+        }
+        const data = (await res.json()) as { permission?: string }
+        const nextPermission = data.permission === "read-only" ? "read-only" : "full-access"
+        if (!cancelled) {
+          setPermission(nextPermission)
+          sessionStorage.setItem("hofms-permission", nextPermission)
+        }
+      } catch {
+        // Keep session as-is on transient network/server errors.
+      }
+    }
+
+    void verifySession()
+    return () => {
+      cancelled = true
+    }
+  }, [token, logout])
 
   return (
     <AuthContext.Provider
@@ -64,7 +73,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         token,
         permission,
         isAuthenticated: !!token,
-        login,
         logout,
       }}
     >

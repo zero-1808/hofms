@@ -3,6 +3,7 @@ import { validateSession, getServerConfig, addLog, isIpBlocked, resolveSafePath,
 import fs from "fs/promises"
 import path from "path"
 
+// Deletes a file or directory after confirming the request is allowed.
 export async function DELETE(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))
@@ -16,6 +17,9 @@ export async function DELETE(request: NextRequest) {
   }
 
   const config = getServerConfig()
+  if (!config.serverRunning) {
+    return NextResponse.json({ error: "Server is stopped. Host must start it first." }, { status: 503 })
+  }
   if (config.permission === "read-only") {
     return NextResponse.json({ error: "Write access denied" }, { status: 403 })
   }

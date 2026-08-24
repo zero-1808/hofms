@@ -5,6 +5,7 @@ import path from "path"
 
 type ConflictStrategy = "error" | "overwrite" | "keep-both"
 
+// Checks whether a folder path already exists before deciding how to handle conflicts.
 async function pathExists(folderPath: string): Promise<boolean> {
   try {
     await fs.access(folderPath)
@@ -14,6 +15,7 @@ async function pathExists(folderPath: string): Promise<boolean> {
   }
 }
 
+// Builds a non-colliding folder path by appending an incrementing suffix.
 async function uniqueFolderPath(folderPath: string): Promise<string> {
   let candidate = folderPath
   let index = 1
@@ -24,6 +26,7 @@ async function uniqueFolderPath(folderPath: string): Promise<string> {
   return candidate
 }
 
+// Creates a folder inside the shared area with optional conflict handling.
 export async function POST(request: NextRequest) {
   const token = request.headers.get("authorization")?.replace("Bearer ", "")
   const ip = getClientIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"))
@@ -37,6 +40,9 @@ export async function POST(request: NextRequest) {
   }
 
   const config = getServerConfig()
+  if (!config.serverRunning) {
+    return NextResponse.json({ error: "Server is stopped. Host must start it first." }, { status: 503 })
+  }
   if (config.permission === "read-only") {
     return NextResponse.json({ error: "Write access denied" }, { status: 403 })
   }

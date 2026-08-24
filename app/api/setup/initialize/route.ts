@@ -1,34 +1,29 @@
-import path from "path"
 import { NextRequest, NextResponse } from "next/server"
 import { getServerConfig, setServerPassword, updateConfig } from "@/lib/server-store"
 
 export async function POST(request: NextRequest) {
   try {
-    const current = getServerConfig()
-    if (current.password) {
+    const config = getServerConfig()
+    if (config.password) {
       return NextResponse.json({ error: "Setup already completed" }, { status: 409 })
     }
 
     const body = await request.json()
-    const password = (body?.password || "").trim()
-    const sharedFolderInput = (body?.sharedFolder || "").trim()
-    const permission = body?.permission === "read-only" ? "read-only" : "full-access"
+    const password = String(body?.password || "").trim()
+    const permissionRaw = body?.permission
 
     if (password.length < 6) {
       return NextResponse.json({ error: "Password must be at least 6 characters" }, { status: 400 })
     }
 
-    const sharedFolder = sharedFolderInput ? path.resolve(sharedFolderInput) : current.sharedFolder
+    const permission: "read-only" | "full-access" =
+      permissionRaw === "read-only" ? "read-only" : "full-access"
 
     setServerPassword(password)
-    updateConfig({
-      sharedFolder,
-      permission,
-      serverRunning: true,
-    })
+    updateConfig({ permission })
 
-    return NextResponse.json({ success: true })
+    return NextResponse.json({ success: true, setupRequired: false, permission })
   } catch {
-    return NextResponse.json({ error: "Failed to initialize setup" }, { status: 500 })
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 })
   }
 }
